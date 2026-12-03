@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agenda do Estúdio</title>
+<style>
+:root{--bg:#faf8f5;--card:#fff;--tx:#1c1b19;--mut:#77726a;--bd:#e4dfd7;--ac:#b3261e;--free:#e8f3ea;--freetx:#1e6b32;--busy:#f1eeea;--mine:#fde7e4}
+@media(prefers-color-scheme:dark){:root{--bg:#161513;--card:#1f1d1b;--tx:#f0ece6;--mut:#a09a90;--bd:#36332f;--ac:#ff7a70;--free:#1b2e20;--freetx:#7fd69a;--busy:#2a2825;--mine:#3d2421}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,sans-serif;padding:16px}
+main{max-width:640px;margin:0 auto}h1{font-size:22px;margin:4px 0}.s{color:var(--mut);font-size:14px;margin:0 0 14px}
+.f{display:grid;gap:8px;margin-bottom:12px}input{padding:10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;min-width:0}
+.ck{font-size:13px;color:var(--mut);display:flex;gap:8px}.ck input{margin-top:3px}
+.days{display:flex;gap:6px;overflow-x:auto;padding-bottom:8px;margin-bottom:8px}
+.d{flex:0 0 auto;padding:8px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);cursor:pointer;font:inherit;font-size:13px}
+.d.on{background:var(--ac);border-color:var(--ac);color:#fff}.d b{display:block;font-size:16px}
+.slots{display:grid;gap:8px}.sl{display:flex;justify-content:space-between;padding:12px 14px;border-radius:10px;border:1px solid var(--bd);background:var(--free);color:var(--freetx);font:inherit;cursor:pointer;width:100%}
+.sl.busy{background:var(--busy);color:var(--mut);cursor:default}.sl.mine{background:var(--mine);color:var(--ac)}
+#msg{margin-top:10px;font-size:14px;color:var(--mut)}
+</style></head><body><main>
+<h1>Agenda do Estúdio</h1><p class="s">Reserve a cadeira por hora. Valor: <span id="pr"></span>/hora.</p>
+<div class="f"><input id="nm" placeholder="Seu nome de tatuador(a)" maxlength="40"><input id="cpf" placeholder="CPF" inputmode="numeric" maxlength="14"><input id="ph" placeholder="Celular com DDD" inputmode="tel" maxlength="16"><input id="em" type="email" placeholder="E-mail" maxlength="80">
+<label class="ck"><input type="checkbox" id="lg"> Autorizo o estúdio a usar meu CPF, celular e e-mail para gerenciar esta reserva (LGPD).</label></div>
+<div class="days" id="days"></div><div class="slots" id="slots"></div><div id="msg"></div>
+</main><script>
+const $=i=>document.getElementById(i),WD=['dom','seg','ter','qua','qui','sex','sáb'];
+const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+let cfg,booked={},sel,mine=JSON.parse(ls.get('mine')||'[]');
+const say=s=>$('msg').textContent=s,brl=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
+['nm','cpf','ph','em'].forEach(k=>{$(k).value=ls.get(k)||'';$(k).oninput=()=>ls.set(k,$(k).value)});
+async function api(path,opt){const r=await fetch(path,opt);const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'Erro de conexão.');return j}
+function render(){
+  const dEl=$('days');dEl.innerHTML='';
+  cfg.days.forEach(d=>{const x=new Date(d+'T12:00:00'),b=document.createElement('button');b.className='d'+(d===sel?' on':'');b.innerHTML='<span></span><b></b>';
+    b.children[0].textContent=WD[x.getDay()];b.children[1].textContent=x.getDate()+'/'+(x.getMonth()+1);b.onclick=()=>{sel=d;render()};dEl.appendChild(b)});
+  const el=$('slots');el.innerHTML='';
+  for(let h=cfg.open;h<cfg.close;h++){
+    const bk=booked[sel+'_'+h],m=bk&&mine.find(x=>x.id===bk.id),b=document.createElement('button'),l=document.createElement('span'),r=document.createElement('small');
+    l.textContent=String(h).padStart(2,'0')+':00 – '+String(h+1).padStart(2,'0')+':00';
+    if(bk){b.className='sl '+(m?'mine':'busy');r.textContent=m?'Sua reserva · toque para cancelar':(bk.name||'Reservado');if(m)b.onclick=()=>cancel(m)}
+    else{b.className='sl';r.textContent='Livre · toque para reservar';b.onclick=()=>book(h)}
+    b.append(l,r);el.appendChild(b)}
+}
+async function load(){const s=await api('/api/slots');booked={};s.forEach(x=>booked[x.date+'_'+x.hour]=x);mine=mine.filter(m=>s.some(x=>x.id===m.id));ls.set('mine',JSON.stringify(mine));render()}
+async function book(h){
+  if(!$('lg').checked)return say('Marque a autorização de uso dos dados para reservar.');
+  try{const r=await api('/api/bookings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('nm').value,cpf:$('cpf').value,phone:$('ph').value,email:$('em').value,date:sel,hour:h,consent:true})});
+    mine.push({id:r.id,code:r.code});ls.set('mine',JSON.stringify(mine));say('Reservado! Enviamos a confirmação por e-mail e WhatsApp. Código para cancelar: '+r.code)}
+  catch(e){say(e.message)}
+  load().catch(()=>{})}
+async function cancel(m){if(!confirm('Cancelar esta reserva?'))return;
+  try{await api('/api/bookings/'+m.id+'?code='+encodeURIComponent(m.code),{method:'DELETE'});say('Reserva cancelada.')}catch(e){say(e.message)}
+  load().catch(()=>{})}
+(async()=>{try{cfg=await api('/api/config');$('pr').textContent=brl(cfg.price);sel=cfg.days[0];await load();setInterval(()=>load().catch(()=>{}),30000)}catch(e){say('Não foi possível carregar a agenda.')}})();
+</script></body></html>
